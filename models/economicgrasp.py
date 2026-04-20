@@ -4,7 +4,7 @@ import torch.nn as nn
 import MinkowskiEngine as ME
 
 from models.backbone import TDUnet
-from models.modules_economicgrasp import GraspableNet, ViewNet, Cylinder_Grouping_Global_Interaction, Grasp_Head_Local_Interaction
+from models.modules_economicgrasp import GraspableNet, ViewNet, Cylinder_Grouping_Global_Interaction, Grasp_Head_Local_Interaction, GraspGNN
 from utils.label_generation import process_grasp_labels, batch_viewpoint_params_to_matrix
 from libs.pointnet2.pointnet2_utils import furthest_point_sample, gather_operation
 from utils.arguments import cfgs
@@ -33,6 +33,8 @@ class economicgrasp(nn.Module):
         # Cylinder Grouping
         self.cy_group = Cylinder_Grouping_Global_Interaction(nsample=16, cylinder_radius=cylinder_radius,
                                                             seed_feature_dim=self.seed_feature_dim)
+        
+        self.grasp_gnn = GraspGNN(feat_dim=256, n_head=4)
 
         # Depth and Score searching
         self.grasp_head = Grasp_Head_Local_Interaction(num_angle=self.num_angle, num_depth=self.num_depth)
@@ -41,19 +43,19 @@ class economicgrasp(nn.Module):
         seed_xyz = end_points['point_clouds']  # use all sampled point cloud, [B, point_num (15000)， 3]
         B, point_num, _ = seed_xyz.shape  # batch _size
 
-        # Generate input to meet the Minkowski Engine
+        # Generate input to meet the Minkowski Engine  [20000,4]为每个点添加批次索引 0（因为是第一个/唯一一个批次） features_batch: [20000, 3]
         coordinates_batch, features_batch = ME.utils.sparse_collate(
                                              [coord for coord in end_points['coordinates_for_voxel']],
                                              [feat for feat in np.ones_like(seed_xyz.cpu()).astype(np.float32)])
         coordinates_batch, features_batch, _, end_points['quantize2original'] = \
-            ME.utils.sparse_quantize(coordinates_batch, features_batch, return_index=True, return_inverse=True)
+            ME.utils.sparse_quantize(coordinates_batch, features_batch, return_index=True, return_inverse=True)  #稀疏化coordinates_batch[7333,4]，features_batch[7333,3]
 
         coordinates_batch = coordinates_batch.cuda()
         features_batch = features_batch.cuda()
 
         end_points['coors'] = coordinates_batch  # [points of the whole scenes after quantize, 3(coors) + 1(index)]
-        end_points['feats'] = features_batch  # [points of the whole scenes after quantize, 3 (input feature dim)]
-        mink_input = ME.SparseTensor(features_batch, coordinates=coordinates_batch)
+        end_points['feats'] = features_batch  # [points of the whole scenes after quantize, 3 (input feature dim)]  量化
+        mink_input = ME.SparseTensor(features_batch, coordinates=coordinates_batch)   #创建 Minkowski Engine 的稀疏张量
 
         # Minkowski Backbone
         seed_features = self.backbone(mink_input).F
@@ -61,36 +63,36 @@ class economicgrasp(nn.Module):
         # [B (batch size), 512 (feature dim), 20000 (points in a scene)]
 
         # Generate the masks of the objectness and the graspness
-        end_points = self.graspable(seed_features, end_points)
-        seed_features_flipped = seed_features.transpose(1, 2)
+        end_points = self.graspable(seed_features, end_points)       #用学习到的高级特征做预测
+        seed_features_flipped = seed_features.transpose(1, 2)  #[2,20000,512]
         objectness_score = end_points['objectness_score']
         # [B (batch size), 2 (object classification), 20000 (points in a scene)]
         graspness_score = end_points['graspness_score'].squeeze(1)  # [B (batch size), 20000 (points in a scene)]
-        objectness_pred = torch.argmax(objectness_score, 1)
-        objectness_mask = (objectness_pred == 1)
-        graspness_mask = graspness_score > cfgs.graspness_threshold
-        graspable_mask = objectness_mask & graspness_mask
+        objectness_pred = torch.argmax(objectness_score, 1)      ## argmax返回索引：0=非物体, 1=物体
+        objectness_mask = (objectness_pred == 1)   #含有物体的地方
+        graspness_mask = graspness_score > cfgs.graspness_threshold  #该点作为抓取点的"质量"大于阈值为可抓取
+        graspable_mask = objectness_mask & graspness_mask            #可抓取=含物体且抓取质量高
 
         # Generate the downsample point (1024 per scene) using the furthest point sampling
-        seed_features_graspable = []
-        seed_xyz_graspable = []
-        graspable_num_batch = 0.
+        seed_features_graspable = []   # 存放每个batch采样后的特征
+        seed_xyz_graspable = []            #存放每个batch采样后的坐标
+        graspable_num_batch = 0.               ## 统计平均可抓取点数
         for i in range(B):
-            cur_mask = graspable_mask[i]
-            graspable_num_batch += cur_mask.sum()
-            cur_feat = seed_features_flipped[i][cur_mask]
-            cur_seed_xyz = seed_xyz[i][cur_mask]
+            cur_mask = graspable_mask[i]     #可抓取=含物体且抓取质量高
+            graspable_num_batch += cur_mask.sum()   #多少点可抓取
+            cur_feat = seed_features_flipped[i][cur_mask]  #筛选特征少于20000
+            cur_seed_xyz = seed_xyz[i][cur_mask]    #筛选原始输入点坐标
 
             cur_seed_xyz = cur_seed_xyz.unsqueeze(0)
-            fps_idxs = furthest_point_sample(cur_seed_xyz, self.M_points)
+            fps_idxs = furthest_point_sample(cur_seed_xyz, self.M_points)       #采样1024个点的索引
             cur_seed_xyz_flipped = cur_seed_xyz.transpose(1, 2).contiguous()
-            cur_seed_xyz = gather_operation(cur_seed_xyz_flipped, fps_idxs).transpose(1, 2).squeeze(0).contiguous()
+            cur_seed_xyz = gather_operation(cur_seed_xyz_flipped, fps_idxs).transpose(1, 2).squeeze(0).contiguous()  ## 步骤2：根据FPS索引收集点 [3,1024 ]
             cur_feat_flipped = cur_feat.unsqueeze(0).transpose(1, 2).contiguous()
-            cur_feat = gather_operation(cur_feat_flipped, fps_idxs).squeeze(0).contiguous()
+            cur_feat = gather_operation(cur_feat_flipped, fps_idxs).squeeze(0).contiguous()   ## 同理处理特征 [512,1024]
 
             seed_features_graspable.append(cur_feat)
             seed_xyz_graspable.append(cur_seed_xyz)
-        seed_xyz_graspable = torch.stack(seed_xyz_graspable, 0)
+        seed_xyz_graspable = torch.stack(seed_xyz_graspable, 0)     
         # [B (batch size), 512 (feature dim), 1024 (points after sample)]
         seed_features_graspable = torch.stack(seed_features_graspable)
         end_points['xyz_graspable'] = seed_xyz_graspable
@@ -98,6 +100,9 @@ class economicgrasp(nn.Module):
 
         # Select the view for each point
         end_points, res_feat = self.view(seed_features_graspable, end_points)
+        # ViewNet返回两个值：
+    # 1. end_points：包含视角选择结果
+    # 2. res_features：经过conv1处理的特征 [B,512,1024]
         # [B (batch size), 512 (feature dim), 1024 (points after sample)]
         seed_features_graspable = seed_features_graspable + res_feat
         # [B (batch size), 512 (feature dim), 1024 (points after sample)]
@@ -108,7 +113,7 @@ class economicgrasp(nn.Module):
             # map the scene sampled points to the labeled object points
             # (note that the labeled object points and the sampled points
             # may not 100% match due to the sampling and argumentation)
-            grasp_top_views_rot, end_points = process_grasp_labels(end_points)
+            grasp_top_views_rot, end_points = process_grasp_labels(end_points)   ## 训练时：处理真实标签，网络预测视角对应的旋转矩阵
         else:
             grasp_top_views_rot = end_points['grasp_top_view_rot']
 
@@ -116,10 +121,22 @@ class economicgrasp(nn.Module):
         group_features = self.cy_group(seed_xyz_graspable.contiguous(),
                                    seed_features_graspable.contiguous(),
                                    grasp_top_views_rot)
-
+   #256维特征 =  # [B, 256, 1024] 来自圆柱体分组的输出
+#   40%: 原始点特征（经过MLP压缩）
+#   30%: 局部几何特征（圆柱体内的空间关系）
+#   20%: 方向感知特征（抓取方向的上下文）
+#   10%: 注意力权重（邻居点的重要性）  [B, 256, 1024] 的张量
         # Width and score predicting
-        end_points = self.grasp_head(group_features, end_points)
+        # yyy = group_features.shape[1]
+        # xxxx = cur_seed_xyz.shape[1]
+        group_features = self.grasp_gnn(group_features,seed_xyz_graspable)
 
+        end_points = self.grasp_head(group_features, end_points)
+        # 预测抓取参数：
+# 1. grasp_score_pred: [B, 6, 1024]    # 抓取得分（6个等级）
+# 2. grasp_angle_pred: [B, 12, 1024]   # 抓取角度（12个角度）
+# 3. grasp_depth_pred: [B, 3, 1024]    # 抓取深度（3个深度）
+# 4. grasp_width_pred: [B, 1, 1024]    # 抓取宽度
         return end_points
 
 

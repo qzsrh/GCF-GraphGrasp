@@ -1,0 +1,39 @@
+conda create -n graspnet python==3.8
+conda install pytorch==2.1.1 torchvision==0.16.1 torchaudio==2.1.1 pytorch-cuda=11.8 -c pytorch -c nvidia
+cd MinkowskiEngine/
+pip install --upgrade setuptools==59.8.0
+conda install ninja
+python setup.py install
+cd pointnet2
+python setup.py install
+cd knn
+python setup.py install
+git clone https://github.com/graspnet/graspnetAPI.git
+cd graspnetAPI
+修改setup.py:'scikit-learn',
+pip install .
+两阶段任务：
+第一阶段任务（20000点）
+# 输入：原始采样点 [B, 20000, 3]
+# 任务：
+1. 物体存在性预测：objectness_score [B, 2, 20000]
+2. 可抓取性预测：graspness_score [B, 20000]
+# 监督信号：
+1. objectness_label: [B, 20000]  # 来自原始分割
+2. graspness_label: [B, 20000]   # 预计算的抓取性
+
+第二阶段任务（1024点）
+# 输入：FPS采样点 [B, 1024, 3]
+# 任务：
+1. 视角选择：view_score [B, 1024, 300]
+2. 抓取角度：grasp_angle_pred [B, 13, 1024]
+3. 抓取深度：grasp_depth_pred [B, 4, 1024]
+4. 抓取得分：grasp_score_pred [B, 6, 1024]
+5. 抓取宽度：grasp_width_pred [B, 1, 1024]
+
+# 监督信号：来自process_grasp_labels
+# 需要将原始标注映射到这1024个点上
+
+dbclient -p 22000 leju@122.51.253.207
+rsync -avz -e "dbclient -p 22000" economicgrasp_epoch10.tar leju@122.51.253.207:/mnt/8854ae43-a166-4697-896b-4453011d8076/zs/
+rsync -avz -e "dbclient -p 22000" leju@122.51.253.207:/mnt/8854ae43-a166-4697-896b-4453011d8076/zs/Economicgrasp-our/resultsall_confidence_kinect/economicgrasp/test_ep10_seen  /home/zhangsai/Downloads/EconomicGrasp-ins/results/

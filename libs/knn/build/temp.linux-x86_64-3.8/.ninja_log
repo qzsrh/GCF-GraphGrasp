@@ -1,0 +1,4 @@
+# ninja log v7
+1	1066	1765506329621119166	/home/zhangsai/Downloads/EconomicGrasp/libs/knn/build/temp.linux-x86_64-3.8/home/zhangsai/Downloads/EconomicGrasp/libs/knn/src/cuda/knn.o	33a39d4b12d0e31
+0	11417	1765506329620119190	/home/zhangsai/Downloads/EconomicGrasp/libs/knn/build/temp.linux-x86_64-3.8/home/zhangsai/Downloads/EconomicGrasp/libs/knn/src/cpu/knn_cpu.o	9921d52020227f36
+0	12026	1765506329620119190	/home/zhangsai/Downloads/EconomicGrasp/libs/knn/build/temp.linux-x86_64-3.8/home/zhangsai/Downloads/EconomicGrasp/libs/knn/src/vision.o	a3d70b76ae19f29d

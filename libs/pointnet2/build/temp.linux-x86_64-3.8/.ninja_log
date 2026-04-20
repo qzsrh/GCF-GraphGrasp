@@ -1,0 +1,12 @@
+# ninja log v7
+4	9614	1765506294870939207	/home/zhangsai/Downloads/EconomicGrasp/libs/pointnet2/build/temp.linux-x86_64-3.8/_ext_src/src/group_points_gpu.o	c4cb096097c86e2e
+5	10516	1765506294871939183	/home/zhangsai/Downloads/EconomicGrasp/libs/pointnet2/build/temp.linux-x86_64-3.8/_ext_src/src/ball_query_gpu.o	ec057668b52d3ec
+5	11327	1765506294871939183	/home/zhangsai/Downloads/EconomicGrasp/libs/pointnet2/build/temp.linux-x86_64-3.8/_ext_src/src/cylinder_query_gpu.o	1a6b3d7fb4b16498
+1	13172	1765506294867939277	/home/zhangsai/Downloads/EconomicGrasp/libs/pointnet2/build/temp.linux-x86_64-3.8/_ext_src/src/group_points.o	9c4d20d1e88f098e
+3	13424	1765506294869939230	/home/zhangsai/Downloads/EconomicGrasp/libs/pointnet2/build/temp.linux-x86_64-3.8/_ext_src/src/ball_query.o	f9c3838e49cb5e12
+3	13427	1765506294869939230	/home/zhangsai/Downloads/EconomicGrasp/libs/pointnet2/build/temp.linux-x86_64-3.8/_ext_src/src/bindings.o	d1ce2db8cd2bf6a8
+1	13431	1765506294867939277	/home/zhangsai/Downloads/EconomicGrasp/libs/pointnet2/build/temp.linux-x86_64-3.8/_ext_src/src/cylinder_query.o	dfc8a3e61ef764a2
+2	13458	1765506294868939254	/home/zhangsai/Downloads/EconomicGrasp/libs/pointnet2/build/temp.linux-x86_64-3.8/_ext_src/src/sampling.o	59d6aba206e22f5c
+4	13571	1765506294870939207	/home/zhangsai/Downloads/EconomicGrasp/libs/pointnet2/build/temp.linux-x86_64-3.8/_ext_src/src/interpolate.o	bf509d2122166e
+6	13859	1765506294872939160	/home/zhangsai/Downloads/EconomicGrasp/libs/pointnet2/build/temp.linux-x86_64-3.8/_ext_src/src/interpolate_gpu.o	f3dfdb08ce1bbb56
+5	14068	1765506294871939183	/home/zhangsai/Downloads/EconomicGrasp/libs/pointnet2/build/temp.linux-x86_64-3.8/_ext_src/src/sampling_gpu.o	9957b3ad19e5e108

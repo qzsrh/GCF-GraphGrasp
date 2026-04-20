@@ -10,19 +10,49 @@ from libs.pointnet2.pointnet2_utils import CylinderQueryAndGroup, QueryAndGroup
 from utils.loss_utils import generate_grasp_views, batch_viewpoint_params_to_matrix
 from utils.arguments import cfgs
 
+class GraspGNN(nn.Module):
+    def __init__(self, feat_dim = 256, n_head = 4, sigma = 0.05):
+        super().__init__()
+        self.attn = AttentionModule(dim=feat_dim, n_head=n_head, msa_dropout=0.1)
+        self.norm = nn.LayerNorm(feat_dim)
+        self.sigma = sigma
+        self.bias_scale = nn.Parameter(torch.tensor(1.0))
 
+    def forward(self, grasp_feats, grasp_xyz):
+        B, C, N = grasp_feats.shape
+        x = grasp_feats.permute(0, 2, 1).contiguous()  # [B, N, C]
+
+        ##compute distance biased attention#######
+        diff = grasp_xyz.unsqueeze(2) - grasp_xyz.unsqueeze(1)  # [B, N, N, 3]
+        dist = torch.norm(diff, dim=-1)  # [B, N, N]
+        # bias = -dist / self.sigma  # [B, N, N]  #距离越远，bias越小，注意力得分越低
+        bias = -(dist**2) / (2 * (self.sigma ** 2))
+        bias = bias * self.bias_scale
+        # bias = None
+        x_attn = self.attn(x, x, x, mask=None, attn_bias=bias)
+        x = self.norm(x + x_attn)
+        x = x.permute(0, 2, 1).contiguous()  # [B, C, N]
+        ##compute distance biased attention#######
+
+        # x_attn = self.attn(x, x, x, mask=None)
+        # x = self.norm(x + x_attn)
+        # x = x.permute(0, 2, 1).contiguous()  # [B, C, N]
+        return x
+    
+    
 class GraspableNet(nn.Module):
     def __init__(self, seed_feature_dim):
         super().__init__()
         self.in_dim = seed_feature_dim
         self.conv_graspable = nn.Conv1d(self.in_dim, 3, 1)
 
-    def forward(self, seed_features, end_points):
-        graspable_score = self.conv_graspable(seed_features)  # [B, 3, 20000]
-        end_points['objectness_score'] = graspable_score[:, :2]
-        end_points['graspness_score'] = graspable_score[:, 2]
+    def forward(self, seed_features, end_points):  #seed_features[B, 512, 20000] ← 这是backbone输出的高级特征
+        graspable_score = self.conv_graspable(seed_features)  # [B, 3, 20000]  
+        end_points['objectness_score'] = graspable_score[:, :2]   #前两维是物体存在性得分
+        end_points['graspness_score'] = graspable_score[:, 2]   #最后一维是抓取得分
         return end_points
 
+#为每个点选择最佳的抓取视角（从300个预定义视角中选择1个）
 
 class ViewNet(nn.Module):
     def __init__(self, num_view, seed_feature_dim, is_training=True):
@@ -30,8 +60,8 @@ class ViewNet(nn.Module):
         self.num_view = num_view
         self.in_dim = seed_feature_dim
         self.is_training = is_training
-        self.conv1 = nn.Conv1d(self.in_dim, self.in_dim, 1)
-        self.conv2 = nn.Conv1d(self.in_dim, self.num_view, 1)
+        self.conv1 = nn.Conv1d(self.in_dim, self.in_dim, 1)             #特征变换和增强不改变维度
+        self.conv2 = nn.Conv1d(self.in_dim, self.num_view, 1)          #将512维特征映射到300维（300个视角的得分）
 
     def forward(self, seed_features, end_points):
         B, _, num_seed = seed_features.size()
@@ -47,10 +77,11 @@ class ViewNet(nn.Module):
             view_score_min, _ = torch.min(view_score_, dim=2)
             view_score_max = view_score_max.unsqueeze(-1).expand(-1, -1, self.num_view)
             view_score_min = view_score_min.unsqueeze(-1).expand(-1, -1, self.num_view)
-            view_score_ = (view_score_ - view_score_min) / (view_score_max - view_score_min + 1e-8)
+            view_score_ = (view_score_ - view_score_min) / (view_score_max - view_score_min + 1e-8)  #归一化视角得分到0~1范围
 
             top_view_inds = []
-            for i in range(B):
+            ## 2. 使用多项式采样选择视角（而不是直接取最大值）探索更多可能性，避免过拟合，得分高的视角被选中的概率高，但得分低的也有机会
+            for i in range(B):   #不放回抽样（每个样本最多被抽中一次）
                 top_view_inds_batch = torch.multinomial(view_score_[i], 1, replacement=False)
                 top_view_inds.append(top_view_inds_batch)
             top_view_inds = torch.stack(top_view_inds, dim=0).squeeze(-1) # [B, 1024]
@@ -67,7 +98,7 @@ class ViewNet(nn.Module):
             end_points['grasp_top_view_xyz'] = vp_xyz
             end_points['grasp_top_view_rot'] = vp_rot
 
-        end_points['grasp_top_view_inds'] = top_view_inds
+        end_points['grasp_top_view_inds'] = top_view_inds   #[2,1024]每个点一个最佳视角
         return end_points, res_features
 
 
@@ -105,7 +136,7 @@ class Grasp_Head_Local_Interaction(nn.Module):
         self.num_angle = num_angle
         self.num_depth = num_depth
 
-        self.conv_angle_feature = nn.Conv1d(256, 64, 1)
+        self.conv_angle_feature = nn.Conv1d(256, 64, 1)   ## 作用：为不同的抓取参数准备专用的特征表# 256维输入 → 64维任务专用特征
         self.conv_depth_feature = nn.Conv1d(256, 64, 1)
         self.conv_width_feature = nn.Conv1d(256, 64, 1)
         self.conv_score_feature = nn.Conv1d(256, 64, 1)
@@ -130,15 +161,15 @@ class Grasp_Head_Local_Interaction(nn.Module):
         depth_features = depth_features.permute(0, 2, 1).contiguous().view(-1, 64).unsqueeze(1)
         width_features = width_features.permute(0, 2, 1).contiguous().view(-1, 64).unsqueeze(1)
         score_features = score_features.permute(0, 2, 1).contiguous().view(-1, 64).unsqueeze(1)
-
+        ## [B*1024, 1, 64]调整后：每个点有4个"token"，每个token 64维
         interaction_feature = torch.cat([angle_features, depth_features, width_features, score_features], dim=1)
         interaction_feature = self.global_interaction_module(interaction_feature, interaction_feature, interaction_feature, mask=None)
-
+        ## 输出: [B*1024, 4, 64]
         angle_features = interaction_feature[:, 0, :].view(B, -1, 64).permute(0, 2, 1)
         depth_features = interaction_feature[:, 1, :].view(B, -1, 64).permute(0, 2, 1)
         width_features = interaction_feature[:, 2, :].view(B, -1, 64).permute(0, 2, 1)
         score_features = interaction_feature[:, 3, :].view(B, -1, 64).permute(0, 2, 1)
-
+        #分离回各个任务
         angle_features = self.conv_angle(angle_features)
         depth_features = self.conv_depth(depth_features)
         width_features = self.conv_width(width_features)
@@ -166,7 +197,7 @@ class MultiHeadAttn(nn.Module):
             self.dropout = nn.Dropout(dropout)
 
     @staticmethod
-    def attention(queries, keys, values, mask=None, dropout=None):
+    def attention(queries, keys, values, mask=None, dropout=None, attn_bias = None):
         """
             queries: B x H x S x headdim
             keys: B x H x L x headdim
@@ -175,14 +206,17 @@ class MultiHeadAttn(nn.Module):
         """
         head_dim = queries.size(-1)
         scores = queries @ keys.transpose(-1, -2) / math.sqrt(head_dim)  # B x H x S x L
+        if attn_bias is not None:
+            scores = scores + attn_bias.unsqueeze(1)  # B x 1 x S x L
         if mask is not None:
             scores = scores.masked_fill(mask == 0, -1e9)
         scores = torch.softmax(scores, dim=-1)
+        # print(scores.min().item(), scores.max().item())
         if dropout is not None:
             scores = dropout(scores)
         return scores @ values  # B x H x S x head_dim
 
-    def forward(self, query, key, value, mask=None):
+    def forward(self, query, key, value, mask=None, attn_bias = None):
         """  (bs, len, feat_dim)
             query: B x S x D
             key: B x L x D
@@ -196,7 +230,7 @@ class MultiHeadAttn(nn.Module):
             layer(x).view(batch_size, -1, self.nhead, self.head_dim).transpose(1, 2)
             for layer, x in zip(self.linears[:3], (query, key, value))
         ]  # (bs, nhead, max_len, head_dim) for word feat
-        result = self.attention(queries, keys, values, mask, self.dropout)  # (bs, nhead, max_len, head_dim)
+        result = self.attention(queries, keys, values, mask, self.dropout, attn_bias=attn_bias)  # (bs, nhead, max_len, head_dim)
         result = result.transpose(1, 2).contiguous().view(batch_size, -1, self.dim)  # (bs, max_len, dim)
 
         return self.linears[-1](result)
@@ -209,8 +243,8 @@ class AttentionModule(nn.Module):
         self.msa = MultiHeadAttn(dim, n_head, dropout=msa_dropout)
         self.norm1 = nn.LayerNorm(dim)
 
-    def forward(self, q, k, v, mask):
-        msa = self.msa(q, k, v, mask)
+    def forward(self, q, k, v, mask, attn_bias = None):
+        msa = self.msa(q, k, v, mask, attn_bias = attn_bias)
         x = self.norm1(v + msa)
 
         return x

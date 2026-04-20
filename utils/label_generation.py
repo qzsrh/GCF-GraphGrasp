@@ -12,8 +12,20 @@ from libs.knn.knn_modules import knn
 from utils.loss_utils import (batch_viewpoint_params_to_matrix, transform_point_cloud,
                               generate_grasp_views, compute_pointwise_dists)
 from utils.arguments import cfgs
+#原始：物体表面密集点 → 几千个点，每个点有完整标注
+# 景采样稀疏点 → 1024个点，需要对应标注
+# 训练数据对：
+# 输入: seed_xyzs = [B, 1024, 3]          # 场景采样点
+# 标签: {
+#     'batch_grasp_rotations': [B, 1024],    # 抓取角度
+#     'batch_grasp_depth': [B, 1024],        # 抓取深度  
+#     'batch_grasp_score': [B, 1024],        # 抓取得分
+#     'batch_grasp_width': [B, 1024],        # 抓取宽度
+#     'batch_grasp_view_graspness': [B, 1024, 300],  # 视角可抓取性
+#     'batch_valid_mask': [B, 1024]          # 有效点掩码
+# }
 
-
+# # 完美匹配：每个输入点都有对应的标签
 def process_grasp_labels(end_points):
     """ Process labels according to scene points and object poses. """
     seed_xyzs = end_points['xyz_graspable']  # [B (batch size), 1024 (scene points after sample), 3]
@@ -52,7 +64,7 @@ def process_grasp_labels(end_points):
             grasp_depth = end_points['grasp_depth_list'][i][obj_idx]  # [objects points, num_of_view]
             grasp_scores = end_points['grasp_scores_list'][i][obj_idx]  # [objects points, num_of_view]
             grasp_widths = end_points['grasp_widths_list'][i][obj_idx]  # [objects points, num_of_view]
-            view_graspness = end_points['view_graspness_list'][i][obj_idx]  # [objects points, 300]
+            view_graspness = end_points['view_graspness_list'][i][obj_idx]  # [objects points, 300]  # 300个视角的可抓取性（预计算）
             top_view_index = end_points['top_view_index_list'][i][obj_idx]  # [objects points, num_of_view]
             num_grasp_points = grasp_points.size(0)
 
@@ -69,6 +81,8 @@ def process_grasp_labels(end_points):
             # [300 (views), 3, 3 (the rotation matrix)]
 
             # assign views after transform (the view will not exactly match)
+            # grasp_views: 原始视角集合
+            # grasp_views_trans: 变换后的视角集合（如旋转、平移后）,# 通过KNN找到变换后视角对应的原始视角
             grasp_views_ = grasp_views.transpose(0, 1).contiguous().unsqueeze(0)
             grasp_views_trans_ = grasp_views_trans.transpose(0, 1).contiguous().unsqueeze(0)
             view_inds = knn(grasp_views_trans_, grasp_views_, k=1).squeeze() - 1  # [300]
@@ -93,7 +107,7 @@ def process_grasp_labels(end_points):
             grasp_depth_merged.append(grasp_depth)
             grasp_scores_merged.append(grasp_scores)
             grasp_widths_merged.append(grasp_widths)
-            grasp_views_rot_merged.append(grasp_views_rot_trans)
+            grasp_views_rot_merged.append(grasp_views_rot_trans)   #转换坐标后的
 
         grasp_points_merged = torch.cat(grasp_points_merged, dim=0)  # [all object points, 3]
         view_graspness_merged = torch.cat(view_graspness_merged, dim=0)  # [all object points, 300]

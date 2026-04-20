@@ -112,7 +112,6 @@ def evaluate_seen():
     np.save(save_dir, res)
     print(f"seen testing, AP 0.8={np.mean(res[:, :, :, 3])}, AP 0.4={np.mean(res[:, :, :, 1])}")
 
-
 def evaluate_similar():
     ge = GraspNetEval(root=cfgs.dataset_root, camera=cfgs.camera, split='test')
     # In test time, we will select top-10 grasps for each objects (sorted by our predicted score).
@@ -134,8 +133,8 @@ def evaluate_novel():
 
 
 if __name__ == '__main__':
-    if cfgs.inference:
-        inference()
+    # if cfgs.inference:
+    #     inference()
     if cfgs.test_mode == 'seen':
         evaluate_seen()
     elif cfgs.test_mode == 'similar':

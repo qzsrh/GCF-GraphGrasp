@@ -1,7 +1,7 @@
 import numpy as np
 import os
 
-os.environ["CUDA_VISIBLE_DEVICES"] = "6"
+os.environ["CUDA_VISIBLE_DEVICES"] = "0"
 
 from PIL import Image
 import scipy.io as scio
@@ -18,7 +18,7 @@ from graspnetAPI.utils.utils import get_obj_pose_list, transform_points
 import argparse
 
 parser = argparse.ArgumentParser()
-parser.add_argument('--dataset_root', default='/home/xiaoming/dataset/graspnet', help='the root of the GraspNet dataset')
+parser.add_argument('--dataset_root', default='/home/zhangsai/Downloads/EconomicGrasp/dataset/6dofdata', help='the root of the GraspNet dataset')
 parser.add_argument('--camera_type', default='kinect', help='Camera split [realsense/kinect]')
 
 
@@ -26,7 +26,7 @@ if __name__ == '__main__':
     cfgs = parser.parse_args()
     dataset_root = cfgs.dataset_root   # set dataset root
     camera_type = cfgs.camera_type   # kinect / realsense
-    save_path_root = os.path.join(dataset_root, 'graspness')
+    save_path_root = os.path.join(dataset_root, 'graspness_kinect')
 
     num_views, num_angles, num_depths = 300, 12, 4
     fric_coef_thresh = 0.8
